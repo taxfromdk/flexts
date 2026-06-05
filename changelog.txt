@@ -1,0 +1,62 @@
+flexts changelog
+================
+
+A fast MPEG Transport Stream indexing and frame extraction toolkit written in C,
+with Python bindings via pybind11.
+
+Components
+----------
+
+ringbuffer/
+  Circular buffer for streaming data. Supports both copy-based and zero-copy
+  pointer-based read/write. Benchmarks at ~17 GB/s throughput on a 12.5 GB
+  MPEG-TS file.
+
+demuxer/
+  MPEG-TS demuxer built on the ringbuffer. Finds sync in the transport stream,
+  parses PAT/PMT tables, discovers elementary streams, and assembles PES
+  packets. All callbacks (packet, PID discovery, stream discovery, PES delivery)
+  are registered in the constructor. PES packets include PTS timestamps.
+  Streams starting mid-PES are discarded. Benchmarks at ~14 GB/s.
+
+pes_classifier/
+  Classifies PES packet payloads. Parses H.264/H.265 NAL units, identifies
+  stream content type (video, audio, private data), and determines video frame
+  type (I-frame with VPS/SPS/PPS, CRA I-frame, or delta/P/B frame).
+
+indexer/
+  Builds a per-PID index of all PES packets in a TS file with:
+    - File byte offsets (start and end of TS packets for each PES)
+    - PTS timestamps
+    - PES classifier results (content type, frame type, NALU count)
+
+  Serializes to a binary .index file with a random-access-friendly format:
+    - Fixed-size PID table (8192 entries) at file start
+    - Fixed-size PES entries (40 bytes each) per PID
+    - O(1) lookup: read PID table entry, compute offset, read single entry
+  This allows fetching any PES packet's metadata and TS byte range with
+  minimal I/O — just two small reads from the index file.
+
+  Includes a test that finds the last complete I-frame (containing VPS/SPS/PPS)
+  in PID 0x42 and decodes it to JPEG using ffmpeg.
+
+python/
+  pybind11 wrapper (flexts module) exposing the indexer to Python:
+    - TsIndex.build(path) / TsIndex.load(path) / .save(path)
+    - .get_entry(pid, seq), .complete_iframes(pid), .pids(), etc.
+    - IndexEntry with file_offset, file_end, pts, frame_type, nalu_count
+
+  render_iframes.py: renders 100 random complete I-frames from PID 0x42.
+    - Extracts PAT/PMT + I-frame TS range, decodes via ffmpeg to JPEG
+    - --display flag shows frames in a persistent pygame window
+    - Per-frame and running average statistics (bytes read, JPG size, time)
+    - Typical run reads ~18 MB from a 12.5 GB file (0.14%) to produce
+      100 full-resolution 3840x2160 JPEG frames
+
+Build
+-----
+
+  make          Build all C object files
+  make test     Build and run all tests (ringbuffer, demuxer, indexer)
+  make python   Build the Python extension module
+  make clean    Remove all build artifacts

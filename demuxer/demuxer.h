@@ -32,24 +32,43 @@ typedef void (*demuxer_packet_cb)(const uint8_t *pkt, uint16_t pid,
 
 /*
  * Callback: fired when a new elementary stream is discovered via PAT/PMT.
+ * Return 1 to have the demuxer accumulate this PID's data and assemble
+ * PES packets. Return 0 to ignore.
  */
-typedef void (*demuxer_stream_cb)(const demuxer_stream_info_t *info,
-                                  void *userdata);
+typedef int (*demuxer_stream_cb)(const demuxer_stream_info_t *info,
+                                 void *userdata);
 
-/* Create a demuxer with the given internal ring buffer capacity.
+/*
+ * Callback: fired the first time a PID is encountered in the stream.
+ */
+typedef void (*demuxer_pid_cb)(uint16_t pid, void *userdata);
+
+/*
+ * Callback: fired when a complete PES packet has been assembled.
+ * data points to the full PES packet (including PES header).
+ * len is the total length. pid identifies the stream.
+ * pts is the presentation timestamp in 90kHz ticks, or -1 if not present.
+ */
+typedef void (*demuxer_pes_cb)(uint16_t pid, const uint8_t *data,
+                               size_t len, int64_t pts, void *userdata);
+
+/* Configuration passed to demuxer_create. All callbacks are registered here. */
+typedef struct {
+    size_t           rb_capacity;     /* internal ring buffer size in bytes */
+    size_t           pes_rb_capacity; /* ring buffer size per tracked PID (0 = 1MB default) */
+    demuxer_packet_cb packet_cb;      /* called for each TS packet (may be NULL) */
+    demuxer_stream_cb stream_cb;      /* called on new elementary stream; return 1 to track (may be NULL) */
+    demuxer_pid_cb    pid_cb;         /* called on first encounter of a PID (may be NULL) */
+    demuxer_pes_cb    pes_cb;         /* called when a full PES packet is assembled (may be NULL) */
+    void             *userdata;       /* passed to all callbacks */
+} demuxer_config_t;
+
+/* Create a demuxer. All callbacks are registered via the config.
  * Returns NULL on failure. */
-demuxer_t *demuxer_create(size_t rb_capacity);
+demuxer_t *demuxer_create(const demuxer_config_t *cfg);
 
 /* Free the demuxer. */
 void demuxer_free(demuxer_t *dmx);
-
-/* Set callback for every TS packet. */
-void demuxer_set_packet_cb(demuxer_t *dmx, demuxer_packet_cb cb,
-                           void *userdata);
-
-/* Set callback for newly discovered elementary streams. */
-void demuxer_set_stream_cb(demuxer_t *dmx, demuxer_stream_cb cb,
-                           void *userdata);
 
 /*
  * Feed raw data into the demuxer. Buffers internally, finds sync,
@@ -64,6 +83,8 @@ typedef struct {
     uint64_t total_packets;
     uint64_t sync_losses;
     uint64_t sync_bytes_skipped;
+    uint64_t pes_packets;
+    uint64_t pes_discarded;
 } demuxer_stats_t;
 
 void demuxer_get_stats(const demuxer_t *dmx, demuxer_stats_t *stats);
