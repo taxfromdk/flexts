@@ -1,0 +1,3 @@
+data/
+*.o
+ringbuffer/test_ringbuffer
